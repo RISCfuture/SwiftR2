@@ -1,19 +1,6 @@
-# CI Matrix Policy
-#
-# Category A (tools-version 6.2 + macOS 26 min): macos-26 + Xcode 26.3 (Swift 6.2)
-# Category B (tools-version 6.2 + older macOS):  macos-15 + Xcode 26.3, macos-26 + Xcode 26.3
-# Category C (tools-version 6.0):                macos-15 + Xcode 16.4, macos-26 + Xcode 26.3
-# Linux:                                          swift:6.3-noble, swift:6.4-resolute
-#
-# When bumping tools-version to 6.2: drop Swift 6.0/6.1 legs, move to Category A or B
-#
-# This package is Category A: the macOS 26 deployment target needs the macOS 26 SDK,
-# so the macos-15 runners are out. macOS also carries an Xcode 27 leg (Swift 6.4) as a
-# forward-compatibility check against the next toolchain. Linux carries no availability
-# floor because swift-foundation marks these APIs always-available there, but
-# Date.ParseStrategy.http reaches swift-corelibs-foundation only in Swift 6.3, which is
-# the toolchain floor for every Linux job, including the documentation builds here and
-# in documentation.yml.
+# Builds, tests and lints through ci-workflows' swift-package workflow, which derives the macOS and
+# Linux legs from Package.swift. Linux starts at Swift 6.3, the first swift-corelibs-foundation with
+# Date.ParseStrategy.http; the documentation builds here and in documentation.yml use it too.
 
 name: CI
 
@@ -29,60 +16,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  route:
-    uses: RISCfuture/ci-workflows/.github/workflows/minerva-route.yml@404aac45b615cb9e43e5b3cd14c38be4d23efafa
+  swift:
+    uses: RISCfuture/ci-workflows/.github/workflows/swift-package.yml@1.3.0
     permissions:
       contents: read
-  tests:
-    name: Build and Test (macos-26, Xcode ${{ matrix.xcode }})
-    strategy:
-      fail-fast: false
-      matrix:
-        xcode: ["26.3", "27"]
-    needs: route
-    runs-on: ${{ matrix.xcode == '27' && fromJSON(needs.route.outputs.xcode-27) || 'macos-26' }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: maxim-lobanov/setup-xcode@v1.7.0
-        with:
-          xcode-version: ${{ matrix.xcode }}
-      - name: Cache SwiftPM build products
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            .build
-            ~/.cache/org.swift.swiftpm
-            ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-test-macos-26-xcode${{ matrix.xcode }}-${{ hashFiles('Package.resolved') }}
-      - name: Build
-        run: swift build -v
-      - name: Test
-        run: swift test -v
-  linux:
-    name: Build and Test (swift:${{ matrix.image }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - image: 6.3-noble
-            runner: ubuntu-24.04
-          - image: 6.4-resolute
-            runner: ubuntu-26.04
-    runs-on: ${{ matrix.runner }}
-    container: swift:${{ matrix.image }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Cache SwiftPM build products
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            .build
-            ~/.cache/org.swift.swiftpm
-          key: swiftpm-test-swift-${{ matrix.image }}-${{ hashFiles('Package.resolved') }}
-      - name: Build
-        run: swift build -v
-      - name: Test
-        run: swift test -v
+    with:
+      linux-minimum-swift: "6.3"
   documentation:
     name: Build Documentation
     runs-on: ubuntu-26.04
@@ -104,24 +43,3 @@ jobs:
             --target SwiftR2 \
             --warnings-as-errors \
             --output-path "$RUNNER_TEMP/docs"
-  lint:
-    name: Run SwiftLint
-    runs-on: ubuntu-latest
-    container: ghcr.io/realm/swiftlint:0.65.1
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Run SwiftLint
-        run: swiftlint --strict
-  swift-format:
-    name: Run swift-format
-    runs-on: ubuntu-latest
-    container:
-      image: swift:6.4
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Download .swift-format config
-        run: |
-          apt-get update && apt-get install -y wget
-          wget -O .swift-format https://gist.githubusercontent.com/RISCfuture/e0c21afb7bd80a88d128a42bf40d2ecd/raw/.swift-format
-      - name: Run swift-format lint
-        run: swift format lint --strict -r .
